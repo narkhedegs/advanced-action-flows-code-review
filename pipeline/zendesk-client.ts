@@ -69,6 +69,8 @@ export interface WaitOptions {
 export interface ZendeskClient {
   listFlows(): Promise<Flow[]>;
   getFlow(flowId: string): Promise<Flow>;
+  // Resolves to undefined when the flow does not exist.
+  findFlow(flowId: string): Promise<Flow | undefined>;
   createFlow(details: { name: string; description: string }): Promise<Flow>;
   saveVersion(
     flowId: string,
@@ -77,7 +79,8 @@ export interface ZendeskClient {
   getLatestVersion(flowId: string): Promise<FlowVersion>;
   // Resolves to undefined when the flow has no published version.
   getPublishedVersion(flowId: string): Promise<FlowVersion | undefined>;
-  // Zendesk fills `required_scopes` a few seconds after a save. Pass the saved version number to
+  // Zendesk fills `required_scopes` a few seconds after a save. Like `waitForPublishedVersion`, this
+  // counts `required_scopes_status` ready or null as settled. Pass the saved version number to
   // make sure the version being waited for is the latest one.
   waitForRequiredScopes(
     flowId: string,
@@ -242,6 +245,15 @@ export function createZendeskClient(
     return parseFlow(body);
   }
 
+  async function findFlow(flowId: string): Promise<Flow | undefined> {
+    const { status, body } = await request(
+      "GET",
+      "/api/aaf/v1/workflows/{flowId}",
+      { parameters: { flowId }, acceptedStatuses: [404] },
+    );
+    return status === 404 ? undefined : parseFlow(body);
+  }
+
   async function createFlow(details: {
     name: string;
     description: string;
@@ -294,7 +306,8 @@ export function createZendeskClient(
     return pollUntil(
       () => getLatestVersion(flowId),
       (latest) =>
-        latest.required_scopes_status === "ready" &&
+        (latest.required_scopes_status === "ready" ||
+          latest.required_scopes_status === null) &&
         (waitOptions.version === undefined ||
           latest.version === waitOptions.version),
       {
@@ -392,6 +405,7 @@ export function createZendeskClient(
   return {
     listFlows,
     getFlow,
+    findFlow,
     createFlow,
     saveVersion,
     getLatestVersion,
