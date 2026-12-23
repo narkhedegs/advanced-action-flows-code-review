@@ -11,9 +11,7 @@
 // Without `--base` the base is `origin/$GITHUB_BASE_REF`. The Markdown is printed, written to the
 // `--output` file and appended to `$GITHUB_STEP_SUMMARY` when these are set.
 
-import { execFileSync } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   findConnectionNames,
@@ -21,15 +19,24 @@ import {
   findDynamicConnectionAccess,
 } from "./connection-usage.ts";
 import type { Finding } from "./connection-usage.ts";
+import {
+  difference,
+  listFlowFiles,
+  namesOf,
+  parseFlowName,
+  parseNameList,
+  readFileAt,
+  runGit,
+  splitNullSeparated,
+} from "./flow-folder.ts";
+import type { NameList } from "./flow-folder.ts";
 
 const marker = "<!-- change-facts -->";
 const maximumMarkdownLength = 60_000;
 const maximumListedItems = 8;
-const repositoryRoot = resolve(import.meta.dirname, "..");
 
 type FlowStatus = "new flow" | "changed" | "deleted";
 type TestStatus = "added" | "changed" | "removed" | "unchanged" | "missing";
-type NameList = { names: string[] } | { problem: string };
 
 interface FlowFacts {
   name: string;
@@ -55,81 +62,6 @@ interface ApprovalGroup {
   group: string;
   reason: string;
   paths: string[];
-}
-
-function runGit(gitArguments: string[]): string {
-  return execFileSync("git", gitArguments, {
-    cwd: repositoryRoot,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-}
-
-function readFileAt(reference: string, path: string): string | undefined {
-  try {
-    return runGit(["show", `${reference}:${path}`]);
-  } catch {
-    return undefined;
-  }
-}
-
-function splitNullSeparated(output: string): string[] {
-  return output.split("\0").filter((entry) => entry !== "");
-}
-
-// The files of every flow folder at a git reference, by flow name.
-function listFlowFiles(reference: string): Map<string, Set<string>> {
-  const flows = new Map<string, Set<string>>();
-  const paths = splitNullSeparated(
-    runGit(["ls-tree", "-r", "-z", "--name-only", reference, "--", "flows/"]),
-  );
-  for (const path of paths) {
-    const [, name, ...rest] = path.split("/");
-    if (name === undefined || rest.length === 0) continue;
-    const files = flows.get(name) ?? new Set<string>();
-    files.add(rest.join("/"));
-    flows.set(name, files);
-  }
-  return flows;
-}
-
-function parseNameList(text: string | undefined): NameList {
-  if (text === undefined) return { problem: "is missing" };
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return { problem: "is not valid JSON" };
-  }
-  if (
-    !Array.isArray(value) ||
-    !value.every((item) => typeof item === "string")
-  ) {
-    return { problem: "is not a JSON array of strings" };
-  }
-  return { names: [...new Set(value as string[])].sort() };
-}
-
-function namesOf(list: NameList): string[] {
-  return "names" in list ? list.names : [];
-}
-
-function difference(left: string[], right: string[]): string[] {
-  return left.filter((item) => !right.includes(item));
-}
-
-// The Zendesk flow name from `flow.json`, or undefined when the file is missing or has no name.
-function parseFlowName(text: string | undefined): string | undefined {
-  if (text === undefined) return undefined;
-  try {
-    const value: unknown = JSON.parse(text);
-    if (typeof value !== "object" || value === null) return undefined;
-    const flowName = (value as { name?: unknown }).name;
-    return typeof flowName === "string" ? flowName : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function compactJson(text: string | undefined): string | undefined {

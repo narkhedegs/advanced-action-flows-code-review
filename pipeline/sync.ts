@@ -26,6 +26,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { findConnectionNames } from "./connection-usage.ts";
+import { flowFileNames } from "./flow-folder.ts";
+import type { FlowFileName } from "./flow-folder.ts";
 import { runCommand } from "./run-command.ts";
 import { createZendeskClient } from "./zendesk-client.ts";
 import type {
@@ -37,16 +39,8 @@ import type {
 const baseBranch = "main";
 const repositoryRoot = resolve(import.meta.dirname, "..");
 const requiredScopesTimeoutMilliseconds = 60_000;
-const syncedFileNames = [
-  "flow.js",
-  "flow.json",
-  "trigger.json",
-  "permissions.json",
-  "connections.json",
-] as const;
 
-type SyncedFileName = (typeof syncedFileNames)[number];
-type SyncedFiles = Record<SyncedFileName, string>;
+type SyncedFiles = Record<FlowFileName, string>;
 
 interface SandboxFlow {
   name: string;
@@ -57,7 +51,7 @@ interface SandboxFlow {
 
 interface Comparison {
   isNewFlow: boolean;
-  changedFileNames: SyncedFileName[];
+  changedFileNames: FlowFileName[];
 }
 
 interface PullRequest {
@@ -235,9 +229,9 @@ function flowFilePath(folder: string, fileName: string): string {
 
 // Compares with the files of the main branch, which is the checked-out working tree.
 async function compareWithBaseBranch(flow: SandboxFlow): Promise<Comparison> {
-  const changedFileNames: SyncedFileName[] = [];
+  const changedFileNames: FlowFileName[] = [];
   let isNewFlow = false;
-  for (const fileName of syncedFileNames) {
+  for (const fileName of flowFileNames) {
     const current = await readOptionalFile(flowFilePath(flow.folder, fileName));
     if (fileName === "flow.js") isNewFlow = current === undefined;
     if (current !== flow.files[fileName]) changedFileNames.push(fileName);
@@ -279,7 +273,7 @@ async function checkRepositoryState(dryRun: boolean): Promise<void> {
 async function writeFlowFiles(flow: SandboxFlow): Promise<void> {
   const folderPath = join(repositoryRoot, "flows", flow.folder);
   await mkdir(folderPath, { recursive: true });
-  for (const fileName of syncedFileNames) {
+  for (const fileName of flowFileNames) {
     await writeFile(join(folderPath, fileName), flow.files[fileName]);
   }
 }
