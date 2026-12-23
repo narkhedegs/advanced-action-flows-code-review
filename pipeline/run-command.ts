@@ -13,6 +13,8 @@ export interface RunCommandOptions {
   // Written to standard input. Standard input is closed right away when this is not set.
   input?: string;
   workingDirectory?: string;
+  // Variables added to the environment of the program, for example a different `GH_TOKEN`.
+  environment?: Record<string, string>;
 }
 
 export function runCommand(
@@ -31,6 +33,7 @@ export function runCommand(
         // Fail instead of waiting for a person to type a user name or choose an answer.
         env: {
           ...process.env,
+          ...options.environment,
           GIT_TERMINAL_PROMPT: "0",
           GH_PROMPT_DISABLED: "1",
         },
