@@ -1,0 +1,102 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ["flows/**"]
+  # The Run workflow button deploys every flow on main. Use it for the first setup and for recovery.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan deploy
+    # Flows are only deployed from main. The production environment enforces this as well.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      needs-admin-approval: ${{ steps.plan.outputs.needs-admin-approval }}
+      flows-to-deploy: ${{ steps.plan.outputs.flows-to-deploy }}
+      flows-to-delete: ${{ steps.plan.outputs.flows-to-delete }}
+    steps:
+      - name: Check out the repository with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      # This job has no secrets. The plan summary tells the Zendesk admin what to do.
+      - name: Plan the deploy
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_COMMIT: ${{ github.event.before }}
+          AFTER_COMMIT: ${{ github.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ]; then
+            node pipeline/plan-deploy.ts --before "$BEFORE_COMMIT" --after "$AFTER_COMMIT"
+          else
+            node pipeline/plan-deploy.ts --all
+          fi
+
+  zendesk-admin-approval:
+    name: Zendesk admin approval
+    needs: plan
+    if: needs.plan.outputs.needs-admin-approval == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The environment has a required reviewer. The deployment waits here until a Zendesk admin has
+    # approved the new permissions and created the new connections in production, and the reviewer
+    # has approved this job in GitHub.
+    environment: zendesk-admin-approval
+    steps:
+      - name: Confirm the approval
+        run: echo "Approved. The plan summary of this run lists what the Zendesk admin had to do in production."
+
+  deploy:
+    name: Deploy to production
+    needs: [plan, zendesk-admin-approval]
+    # The approval job is skipped when nothing new needs approval, and it must not have failed or been rejected.
+    # The status check function lets this job run after a skipped job. Unlike always(), it stops when the run is cancelled.
+    if: >-
+      ${{
+        !cancelled() &&
+        needs.plan.result == 'success' &&
+        (needs.zendesk-admin-approval.result == 'success' || needs.zendesk-admin-approval.result == 'skipped') &&
+        (needs.plan.outputs.flows-to-deploy != '[]' || needs.plan.outputs.flows-to-delete != '[]')
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # This creates the GitHub deployment record and gives the job the production secrets.
+    environment: production
+    # Only one job changes production at a time. Every other workflow that changes production must use this group name too.
+    concurrency:
+      group: production-zendesk
+      cancel-in-progress: false
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: Deploy the flows to production
+        env:
+          FLOWS_TO_DEPLOY: ${{ needs.plan.outputs.flows-to-deploy }}
+          FLOWS_TO_DELETE: ${{ needs.plan.outputs.flows-to-delete }}
+          ZENDESK_SUBDOMAIN: ${{ secrets.ZENDESK_SUBDOMAIN }}
+          ZENDESK_OAUTH_CLIENT_IDENTIFIER: ${{ secrets.ZENDESK_OAUTH_CLIENT_IDENTIFIER }}
+          ZENDESK_OAUTH_CLIENT_SECRET: ${{ secrets.ZENDESK_OAUTH_CLIENT_SECRET }}
+        run: node pipeline/deploy.ts --flows "$FLOWS_TO_DEPLOY" --delete "$FLOWS_TO_DELETE"
