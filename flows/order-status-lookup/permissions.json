@@ -1,5 +1,6 @@
 [
   "account_settings:read",
   "tickets:read",
-  "tickets:write"
+  "tickets:write",
+  "users:read"
 ]

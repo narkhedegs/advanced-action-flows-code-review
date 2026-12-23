@@ -8,12 +8,13 @@ async function workflow() {
   }
 
   console.log(`Ticket #${ticket.id}: detected order number ${orderNumber}`);
-  const order = await step2_lookupOrderByNumber(orderNumber);
+  const requesterName = await step2_fetchRequesterName(ticket);
+  const order = await step3_lookupOrderByNumber(orderNumber);
 
   if (order) {
-    await step3_addOrderDetailsNoteAndTag(ticket, orderNumber, order);
+    await step4_addOrderDetailsNoteAndTag(ticket, orderNumber, order, requesterName);
   } else {
-    await step4_addOrderNotFoundNote(ticket, orderNumber);
+    await step5_addOrderNotFoundNote(ticket, orderNumber, requesterName);
   }
 }
 
@@ -23,7 +24,16 @@ function step1_detectOrderNumberInSubject(subject) {
   return match ? match[1] : null;
 }
 
-async function step2_lookupOrderByNumber(orderNumber) {
+async function step2_fetchRequesterName(ticket) {
+  if (!ticket.requester_id) {
+    throw new Error(`Ticket #${ticket.id} has no requester`);
+  }
+  const requester = await users.get(ticket.requester_id);
+  console.log(`Requester of ticket #${ticket.id}: ${requester.name}`);
+  return requester.name;
+}
+
+async function step3_lookupOrderByNumber(orderNumber) {
   try {
     const order = await connections.example_orders_read.get(`/carts/${orderNumber}`);
     console.log(`Order ${orderNumber} found: total ${order.total}`);
@@ -34,8 +44,9 @@ async function step2_lookupOrderByNumber(orderNumber) {
   }
 }
 
-async function step3_addOrderDetailsNoteAndTag(ticket, orderNumber, order) {
+async function step4_addOrderDetailsNoteAndTag(ticket, orderNumber, order, requesterName) {
   const noteBody = [
+    `Requester: ${requesterName}`,
     `Order number detected in ticket subject: ${orderNumber}`,
     `Order total: ${order.total}`,
     `Number of items: ${order.totalQuantity} (${order.totalProducts} distinct products)`,
@@ -62,10 +73,10 @@ async function step3_addOrderDetailsNoteAndTag(ticket, orderNumber, order) {
   console.log(`Added order details note and "order_lookup" tag to ticket #${ticket.id}`);
 }
 
-async function step4_addOrderNotFoundNote(ticket, orderNumber) {
+async function step5_addOrderNotFoundNote(ticket, orderNumber, requesterName) {
   await tickets.update(ticket.id, {
     comment: {
-      body: `Order ${orderNumber} could not be found.`,
+      body: `Requester: ${requesterName}\nOrder ${orderNumber} could not be found.`,
       public: false,
     },
   });
