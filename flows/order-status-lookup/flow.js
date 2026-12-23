@@ -17,11 +17,23 @@ function step1_detectOrderNumberInSubject(subject) {
 }
 
 async function step2_addInternalNoteAndOrderTag(ticket, orderNumber) {
-  await tickets.update(ticket.id, {
+  const latestTicket = await tickets.get(ticket.id);
+  const existingTags = latestTicket.tags || [];
+  const updatedTags = existingTags.includes('order_lookup')
+    ? existingTags
+    : [...existingTags, 'order_lookup'];
+
+  const updatedTicket = await tickets.update(ticket.id, {
     comment: {
       body: `Order number detected in ticket subject: ${orderNumber}`,
       public: false,
     },
-    additional_tags: ['order_lookup'],
+    tags: updatedTags,
   });
+
+  const savedTags = updatedTicket.tags || [];
+  if (!savedTags.includes('order_lookup')) {
+    throw new Error(`Tag "order_lookup" was not applied to ticket #${ticket.id}`);
+  }
+  console.log(`Added internal note and "order_lookup" tag to ticket #${ticket.id}`);
 }
