@@ -1,9 +1,8 @@
 // Plays one step of the demonstration. Run it as `pnpm demo <step>`.
 //
-// Each step plays one person: the builder in the Zendesk sandbox, an engineer who pushes tests, or an
-// administrator who edits production directly. Approving and merging pull requests and approving
-// deployments are done by the presenter in GitHub. The output has only flow names, version
-// numbers and next steps.
+// Each step plays one person: the builder in the Zendesk sandbox or an engineer who pushes tests.
+// Approving and merging pull requests, approving deployments and editing production by hand are
+// done by the presenter. The output has only flow names, version numbers, run outcomes and links.
 
 import { copyFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,8 +12,11 @@ import {
   findFlowByName,
   git,
   gitHub,
+  gitHubJson,
   repositoryRoot,
-  withPresenterClient,
+  requireSuccess,
+  runWorkflow,
+  withZendeskClient,
 } from "./presenter-tools.ts";
 import type { FlowTrigger, ZendeskClient } from "../pipeline/zendesk-client.ts";
 
@@ -29,36 +31,29 @@ interface Step {
 }
 
 async function readScenario(
-  codeFolder: string,
-  triggerFolder = codeFolder,
+  folder: string,
 ): Promise<{ code: string; trigger: FlowTrigger }> {
-  const code = await readFile(
-    join(scenariosDirectory, codeFolder, "flow.js"),
-    "utf8",
-  );
-  const trigger = await readFile(
-    join(scenariosDirectory, triggerFolder, "trigger.json"),
-    "utf8",
-  );
-  return { code, trigger: JSON.parse(trigger) as FlowTrigger };
+  const read = (fileName: string) =>
+    readFile(join(scenariosDirectory, folder, fileName), "utf8");
+  return {
+    code: await read("flow.js"),
+    trigger: JSON.parse(await read("trigger.json")) as FlowTrigger,
+  };
 }
 
 // Saves a new version, waits for Zendesk to work out the permissions, publishes it and returns the
-// version number. Creates the flow when it does not exist and `createIfMissing` is set.
+// version number. Creates the flow when it does not exist.
 async function saveAndPublish(
   client: ZendeskClient,
   flowName: string,
   scenario: { code: string; trigger: FlowTrigger },
-  createIfMissing: boolean,
 ): Promise<number> {
-  let flow = await findFlowByName(client, flowName);
-  if (flow === undefined) {
-    if (!createIfMissing) throw new Error(`The flow "${flowName}" is missing`);
-    flow = await client.createFlow({
+  const flow =
+    (await findFlowByName(client, flowName)) ??
+    (await client.createFlow({
       name: flowName,
       description: "Created by the demo commands.",
-    });
-  }
+    }));
   const { version } = await client.saveVersion(flow.id, scenario);
   const saved = await client.waitForRequiredScopes(flow.id, { version });
   if (saved.code !== scenario.code) {
@@ -71,42 +66,44 @@ async function saveAndPublish(
   return version;
 }
 
+async function printPullRequestLink(): Promise<void> {
+  const [pullRequest] = await gitHubJson<{ url: string }[]>([
+    ...["pr", "list", "--head", syncBranch, "--state", "open"],
+    ...["--json", "url"],
+  ]);
+  if (pullRequest === undefined) {
+    throw new Error(
+      `There is no open pull request for the branch ${syncBranch}`,
+    );
+  }
+  console.log(`Pull request: ${pullRequest.url}`);
+}
+
+// Plays the builder: publishes a version in the sandbox, then starts the Sync workflow and waits for
+// the pull request.
 function builderStep(
   name: string,
   description: string,
   folder: string,
-  next: string,
+  show: string,
 ): Step {
   return {
     name,
     description,
     run: async () => {
       const scenario = await readScenario(folder);
-      const version = await withPresenterClient("sandbox", (client) =>
-        saveAndPublish(client, sandboxFlowName, scenario, true),
+      const version = await withZendeskClient(
+        "sandbox",
+        "presenter",
+        "read write",
+        (client) => saveAndPublish(client, sandboxFlowName, scenario),
       );
       console.log(
         `Saved and published version ${version} of the sandbox flow "${sandboxFlowName}".`,
       );
-      console.log(`Next step: ${next}`);
-    },
-  };
-}
-
-function workflowStep(
-  name: string,
-  description: string,
-  file: string,
-  next: string,
-): Step {
-  return {
-    name,
-    description,
-    run: async () => {
-      await gitHub(["workflow", "run", file, "--ref", "main"]);
-      console.log(`Started the workflow ${file}.`);
-      console.log(`Watch it with: gh workflow view ${file} --web`);
-      console.log(`Next step: ${next}`);
+      requireSuccess("Sync", await runWorkflow("sync.yml", "Sync"));
+      await printPullRequestLink();
+      console.log(`Show: ${show}`);
     },
   };
 }
@@ -131,7 +128,7 @@ function testsStep(
       ]);
       if (remote.trim() === "") {
         throw new Error(
-          `The branch ${syncBranch} does not exist yet, run "pnpm demo sync" and wait for the pull request`,
+          `The branch ${syncBranch} does not exist yet, run the builder step before this one`,
         );
       }
       if ((await git(["status", "--porcelain"])).trim() !== "") {
@@ -162,116 +159,60 @@ function testsStep(
   };
 }
 
-function productionStep(
-  name: string,
-  description: string,
-  flowName: string,
-  codeFolder: string,
-  triggerFolder: string,
-  createIfMissing: boolean,
-  next: string,
-): Step {
-  return {
-    name,
-    description,
-    run: async () => {
-      const scenario = await readScenario(codeFolder, triggerFolder);
-      const version = await withPresenterClient("production", (client) =>
-        saveAndPublish(client, flowName, scenario, createIfMissing),
-      );
-      console.log(
-        `Saved and published version ${version} of the production flow "${flowName}".`,
-      );
-      console.log(`Next step: ${next}`);
-    },
-  };
+async function detectDrift(): Promise<void> {
+  const run = await runWorkflow("drift-detection.yml", "Drift detection");
+  const log = await gitHub(["run", "view", String(run.databaseId), "--log"]);
+  const outcomes = log
+    .split("\n")
+    .map((line) => line.match(/\d\dZ (.+: .+, issue: .+)$/)?.[1]?.trim())
+    .filter((outcome) => outcome !== undefined);
+  console.log(`Drift detection workflow: ${run.conclusion}. ${run.url}`);
+  for (const outcome of outcomes) console.log(outcome);
+  const issues = await gitHubJson<{ url: string }[]>([
+    ...["issue", "list", "--label", "drift", "--state", "open"],
+    ...["--json", "url"],
+  ]);
+  for (const { url } of issues) console.log(`Open drift issue: ${url}`);
+  requireSuccess("Drift detection", run);
 }
 
 const steps: Step[] = [
   builderStep(
     "new-flow",
-    "Builder: save and publish the first version of Order status lookup in the sandbox (scenario 1)",
+    "Builder: publish the new flow Order status lookup in the sandbox and sync it (scenario 1)",
     "01-new-flow",
-    "Run pnpm demo sync.",
-  ),
-  workflowStep(
-    "sync",
-    "Start the Sync workflow, which opens or updates the pull request for each published sandbox flow",
-    "sync.yml",
-    "Wait for the run to finish, then open the pull request.",
+    "Tests present is red: tests missing.",
   ),
   testsStep(
     "add-tests",
-    "Engineer: push the first behaviour tests to the Order status lookup pull request (scenario 1)",
+    "Engineer: push the behaviour tests to the Order status lookup pull request (scenario 1)",
     "01-new-flow",
     "test(order-status-lookup): add behaviour tests",
-    "Wait for the checks. One test fails because the tag is missing. Then run pnpm demo fix-tag.",
-  ),
-  builderStep(
-    "fix-tag",
-    "Builder: save and publish the Zendesk AI fix that adds the tag (scenario 1)",
-    "01-fix-tag",
-    "Run pnpm demo sync, then wait for the checks to pass.",
+    "Wait for the checks to pass, then approve and merge the pull request. The deploy does not pause.",
   ),
   builderStep(
     "add-connection",
-    "Builder: save and publish the version that looks up the order through a connection (scenario 2)",
+    "Builder: publish the version that looks up the order through a connection and sync it (scenario 2)",
     "02-adds-a-connection",
-    "Run pnpm demo sync, then run pnpm demo update-tests.",
+    "Flow tests is red because the behaviour changed. Change facts flags the new connection example_orders_read.",
   ),
   testsStep(
     "update-tests",
     "Engineer: push the updated behaviour tests for the order lookup (scenario 2)",
     "02-adds-a-connection",
     "test(order-status-lookup): update behaviour tests for the order lookup",
-    "Wait for the checks, then approve the pull request as the API owner.",
+    "Wait for the checks to pass, then approve and merge. When the deploy pauses, create the connection example_orders_read in production Admin Center, then approve the deployment.",
   ),
-  builderStep(
-    "add-requester-name",
-    "Builder: save and publish the version that adds the requester name, which needs a new permission (scenario 3)",
-    "03-needs-a-new-permission",
-    "Run pnpm demo sync.",
-  ),
-  builderStep(
-    "add-discounted-total",
-    "Builder: save and publish another edit after the approval, so the approval is dismissed (scenario 4)",
-    "04-edit-after-approval",
-    "Run pnpm demo sync.",
-  ),
-  builderStep(
-    "break-rule",
-    "Builder: save and publish the rewrite that breaks a must-never rule (scenario 5)",
-    "05-breaks-a-must-never-rule",
-    "Run pnpm demo sync, then wait for the checks to fail.",
-  ),
-  productionStep(
-    "edit-production",
-    "Production admin: edit and publish Ticket triage directly in production (scenario 6)",
-    "Ticket triage",
-    "06-direct-edit-in-production",
-    "baseline-ticket-triage",
-    false,
-    "Run pnpm demo detect-drift.",
-  ),
-  workflowStep(
-    "detect-drift",
-    "Start the Drift detection workflow",
-    "drift-detection.yml",
-    "Wait for the run to finish, then open the issue labelled drift.",
-  ),
-  productionStep(
-    "create-production-flow",
-    "Production admin: create and publish the flow Refund helper directly in production (scenario 7)",
-    "Refund helper",
-    "07-flow-created-in-production",
-    "07-flow-created-in-production",
-    true,
-    "Run pnpm demo detect-drift.",
-  ),
+  {
+    name: "detect-drift",
+    description:
+      "Run drift detection and show its result for each flow (scenario 3, after you edited Ticket triage in production)",
+    run: detectDrift,
+  },
   {
     name: "reset",
     description:
-      "Remove the demo flows, close demo pull requests, issues and branches, and start the Reset demo workflow",
+      "Clean up and restore the baseline: sandbox, pull requests, issues, branches, then merge the reset pull request",
     run: resetDemo,
   },
 ];
@@ -281,7 +222,7 @@ function printSteps(): void {
   console.log("");
   console.log("Steps:");
   for (const { name, description } of steps) {
-    console.log(`  ${name.padEnd(24)}${description}`);
+    console.log(`  ${name.padEnd(18)}${description}`);
   }
 }
 

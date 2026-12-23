@@ -13,3 +13,4 @@ Status: work in progress.
 - `pnpm lint`: looks for common code problems.
 - `pnpm format:check`: checks that files follow the formatting rules.
 - `pnpm test`: runs the tests.
+- `pnpm demo <step>`: plays one step of the demonstration. Run `pnpm demo` to list the steps.

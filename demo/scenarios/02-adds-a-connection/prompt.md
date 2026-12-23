@@ -2,7 +2,7 @@
 
 Date: 23 Dec 2026
 
-Zendesk AI changed the existing "Order status lookup" flow in the sandbox flow builder. This prompt was sent as the second message of the same builder conversation as the folder 01-fix-tag. While generating, the AI read the documentation of the fake order API (DummyJSON) and made two read-only test calls to it. The builder also asked to pick a connection and `example_orders_read` was picked.
+Zendesk AI changed the existing "Order status lookup" flow in the sandbox flow builder. This prompt was sent as the second message of the same builder conversation as the follow-up prompt in the folder 01-new-flow. While generating, the AI read the documentation of the fake order API (DummyJSON) and made two read-only test calls to it. The builder also asked to pick a connection and `example_orders_read` was picked.
 
 ## Prompt
 

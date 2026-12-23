@@ -1,4 +1,0 @@
-{
-  "type": "zendesk-trigger",
-  "eventType": "ticket-created"
-}

@@ -1,29 +1,45 @@
-// Resets the demonstration: removes the flows the demo created, closes the demo pull requests, issues
-// and branches, then starts the "Reset demo" workflow. The workflow opens a pull request that
-// restores the flows folder to the `demo-baseline` tag. Only objects the demo creates are touched.
+// Resets the demonstration. It removes the sandbox flow the demo created, closes the demo pull
+// requests, issues and branches, and starts the "Reset demo" workflow. The workflow opens a pull
+// request that restores the flows folder to the `demo-baseline` tag. This command waits for the
+// checks, merges that pull request with the administrator bypass of the presenter, waits for the
+// deploy and confirms the baseline. Only objects the demo creates are touched.
 
 import {
   findFlowByName,
+  git,
   gitHub,
-  withPresenterClient,
+  gitHubJson,
+  pollUntil,
+  requireSuccess,
+  runWorkflow,
+  waitForRun,
+  withZendeskClient,
 } from "./presenter-tools.ts";
 
 const comment = "Closed by demo reset.";
+const flowName = "Order status lookup";
+const requiredChecks = [
+  "Code quality",
+  "Tests present",
+  "Flow tests",
+  "Change facts",
+];
 
-async function deleteFlowIfPresent(
-  environment: "sandbox" | "production",
-  flowName: string,
-): Promise<void> {
-  const label = environment === "sandbox" ? "Sandbox" : "Production";
-  await withPresenterClient(environment, async (client) => {
-    const flow = await findFlowByName(client, flowName);
-    if (flow === undefined) {
-      console.log(`${label}: the flow "${flowName}" does not exist.`);
-      return;
-    }
-    await client.deleteFlow(flow.id);
-    console.log(`${label}: deleted the flow "${flowName}".`);
-  });
+async function deleteSandboxFlow(): Promise<void> {
+  await withZendeskClient(
+    "sandbox",
+    "presenter",
+    "read write",
+    async (client) => {
+      const flow = await findFlowByName(client, flowName);
+      if (flow === undefined) {
+        console.log(`Sandbox: the flow "${flowName}" does not exist.`);
+        return;
+      }
+      await client.deleteFlow(flow.id);
+      console.log(`Sandbox: deleted the flow "${flowName}".`);
+    },
+  );
 }
 
 interface Row {
@@ -31,23 +47,15 @@ interface Row {
   headRefName?: string;
 }
 
-async function listOpen(
+function listOpen(
   kind: "pr" | "issue",
   fields: string,
   filter: string[] = [],
 ): Promise<Row[]> {
-  const output = await gitHub([
-    kind,
-    "list",
-    ...filter,
-    "--state",
-    "open",
-    "--json",
-    fields,
-    "--limit",
-    "100",
+  return gitHubJson([
+    ...[kind, "list", ...filter, "--state", "open"],
+    ...["--json", fields, "--limit", "100"],
   ]);
-  return JSON.parse(output) as Row[];
 }
 
 async function cleanGitHub(): Promise<void> {
@@ -88,16 +96,88 @@ async function cleanGitHub(): Promise<void> {
   );
 }
 
-export async function resetDemo(): Promise<void> {
-  await deleteFlowIfPresent("sandbox", "Order status lookup");
-  await deleteFlowIfPresent("production", "Refund helper");
-  await cleanGitHub();
-  await gitHub(["workflow", "run", "reset-demo.yml", "--ref", "main"]);
-  console.log('Started the "Reset demo" workflow.');
-  console.log(
-    "In production Admin Center, delete the connection example_orders_read (Apps and integrations > Connections). Connections can only be created and deleted by an admin in Admin Center.",
+async function waitForChecks(number: number): Promise<void> {
+  await pollUntil("The required checks", async () => {
+    const { statusCheckRollup } = await gitHubJson<{
+      statusCheckRollup: { name: string; status: string; conclusion: string }[];
+    }>(["pr", "view", String(number), "--json", "statusCheckRollup"]);
+    const checks = requiredChecks.map((name) =>
+      statusCheckRollup.find((check) => check.name === name),
+    );
+    const failed = checks.find(
+      (check) =>
+        check?.status === "COMPLETED" && check.conclusion !== "SUCCESS",
+    );
+    if (failed) throw new Error(`The check "${failed.name}" did not pass`);
+    return checks.every((check) => check?.status === "COMPLETED")
+      ? true
+      : undefined;
+  });
+}
+
+async function confirmBaseline(): Promise<void> {
+  await git(["fetch", "--quiet", "origin", "main"]);
+  const changed = await git([
+    ...["diff", "--name-only", "demo-baseline", "FETCH_HEAD", "--", "flows"],
+  ]);
+  if (changed.trim() !== "") {
+    throw new Error(
+      `The flows folder on main differs from the demo-baseline tag:\n${changed.trim()}`,
+    );
+  }
+  const names = await withZendeskClient(
+    "production",
+    "pipeline",
+    "read",
+    async (client) => (await client.listFlows()).map((flow) => flow.name),
   );
+  if (names.join() !== "Ticket triage") {
+    throw new Error(
+      `Production should have only Ticket triage, but it has: ${names.join(", ") || "no flows"}`,
+    );
+  }
   console.log(
-    "Next step: Approve and merge the pull request chore(demo): reset to baseline. Deploy then removes Order status lookup from production.",
+    "Baseline confirmed: main matches the demo-baseline tag and production has only Ticket triage.",
+  );
+}
+
+export async function resetDemo(): Promise<void> {
+  await deleteSandboxFlow();
+  await cleanGitHub();
+
+  const run = await runWorkflow("reset-demo.yml", "Reset demo");
+  requireSuccess("Reset demo", run);
+
+  // The workflow names its branch after its run number. It opens no pull request when main already
+  // has the baseline.
+  const [pullRequest] = await gitHubJson<{ number: number; url: string }[]>([
+    ...["pr", "list", "--head", `demo/reset-${run.number}`, "--state", "open"],
+    ...["--json", "number,url"],
+  ]);
+  if (pullRequest === undefined) {
+    console.log(
+      "Nothing differs from the baseline, so there is no reset pull request.",
+    );
+  } else {
+    console.log(
+      `Reset pull request: ${pullRequest.url}. Waiting for its four required checks.`,
+    );
+    await waitForChecks(pullRequest.number);
+    console.log("The checks passed. Merging with the administrator bypass.");
+    const mergedAt = Date.now();
+    await gitHub([
+      "pr",
+      "merge",
+      String(pullRequest.number),
+      "--squash",
+      "--admin",
+    ]);
+    console.log("Merged. Waiting for the Deploy workflow to finish.");
+    requireSuccess("Deploy", await waitForRun("deploy.yml", mergedAt, "push"));
+  }
+
+  await confirmBaseline();
+  console.log(
+    "Reminder: delete the connection example_orders_read in production Admin Center (Apps and integrations > Connections).",
   );
 }
