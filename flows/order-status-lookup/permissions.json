@@ -1,0 +1,4 @@
+[
+  "account_settings:read",
+  "tickets:write"
+]
