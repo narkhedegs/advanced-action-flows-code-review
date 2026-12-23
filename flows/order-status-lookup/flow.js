@@ -49,6 +49,7 @@ async function step4_addOrderDetailsNoteAndTag(ticket, orderNumber, order, reque
     `Requester: ${requesterName}`,
     `Order number detected in ticket subject: ${orderNumber}`,
     `Order total: ${order.total}`,
+    `Discounted total: ${order.discountedTotal}`,
     `Number of items: ${order.totalQuantity} (${order.totalProducts} distinct products)`,
   ].join('\n');
 
