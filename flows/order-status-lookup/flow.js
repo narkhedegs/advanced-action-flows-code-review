@@ -17,12 +17,25 @@ function step1_detectOrderNumberInSubject(subject) {
 }
 
 async function step2_addInternalNoteAndOrderLookupTag(ticket, orderNumber) {
-  // additional_tags appends the tag without replacing the ticket's existing tags.
   await tickets.update(ticket.id, {
     comment: {
       body: `Order number detected in subject: ${orderNumber}`,
       public: false,
     },
-    additional_tags: ['order_lookup'],
   });
+
+  // The tags endpoint with PUT appends tags without removing existing ones.
+  const tagUrl = `${accounts.current.url}/api/v2/tickets/${ticket.id}/tags.json`;
+  const tagResponse = await fetch(tagUrl, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tags: ['order_lookup'] }),
+  });
+
+  if (!tagResponse.ok) {
+    const errorBody = await tagResponse.text();
+    throw new Error(`Failed to add order_lookup tag: ${tagResponse.status} ${errorBody}`);
+  }
+
+  console.log(`Ticket #${ticket.id}: added internal note and order_lookup tag`);
 }
