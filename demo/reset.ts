@@ -95,6 +95,9 @@ export async function resetDemo(): Promise<void> {
   await gitHub(["workflow", "run", "reset-demo.yml", "--ref", "main"]);
   console.log('Started the "Reset demo" workflow.');
   console.log(
+    "In production Admin Center, delete the connection example_orders_read (Apps and integrations > Connections). Connections can only be created and deleted by an admin in Admin Center.",
+  );
+  console.log(
     "Next step: Approve and merge the pull request chore(demo): reset to baseline. Deploy then removes Order status lookup from production.",
   );
 }
