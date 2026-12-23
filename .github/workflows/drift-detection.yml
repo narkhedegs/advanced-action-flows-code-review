@@ -1,0 +1,55 @@
+name: Drift detection
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: read
+
+jobs:
+  detect-drift:
+    name: Detect drift
+    # Only main can use the production secrets, and this makes the rule visible.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The production environment holds the production settings. Nothing is deployed here, so no deployment is recorded.
+    environment:
+      name: production
+      deployment: false
+    # Only one job changes production at a time. The deploy workflow uses the same group name.
+    concurrency:
+      group: production-zendesk
+      cancel-in-progress: false
+    steps:
+      # The GitHub App opens the issues, so they come from the pipeline identity. The app has no access to
+      # deployments, so the script also gets the built-in token to find the last successful deployment.
+      - name: Create a token for the GitHub App
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.PIPELINE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PIPELINE_APP_PRIVATE_KEY }}
+
+      - name: Check out the repository with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
+      - name: Compare production with the deployed flows and roll back changes
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ZENDESK_SUBDOMAIN: ${{ secrets.ZENDESK_SUBDOMAIN }}
+          ZENDESK_OAUTH_CLIENT_IDENTIFIER: ${{ secrets.ZENDESK_OAUTH_CLIENT_IDENTIFIER }}
+          ZENDESK_OAUTH_CLIENT_SECRET: ${{ secrets.ZENDESK_OAUTH_CLIENT_SECRET }}
+        run: node pipeline/drift-detection.ts
