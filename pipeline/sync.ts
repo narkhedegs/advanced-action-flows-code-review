@@ -1,10 +1,11 @@
 // Syncs the published sandbox flows into the repository.
 //
-// For every flow in the Zendesk sandbox that has a published version, this script builds the four
-// files of the flow folder (`flow.js`, `trigger.json`, `permissions.json` and `connections.json`) and
-// compares them with the main branch. A flow that differs gets the branch `sync/<folder>` and one
-// pull request. Drafts are ignored, so publishing a flow in the sandbox is the signal that it is
-// ready for review. The script never writes `flow.test.ts`, because engineers own the tests.
+// For every flow in the Zendesk sandbox that has a published version, this script builds the five
+// files of the flow folder (`flow.js`, `flow.json`, `trigger.json`, `permissions.json` and
+// `connections.json`) and compares them with the main branch. A flow that differs gets the branch
+// `sync/<folder>` and one pull request. Drafts are ignored, so publishing a flow in the sandbox is
+// the signal that it is ready for review. The script never writes `flow.test.ts`, because engineers
+// own the tests.
 //
 // An existing branch keeps its commits, including the test commits of engineers. The script adds a
 // new commit on top and never pushes with force.
@@ -38,6 +39,7 @@ const repositoryRoot = resolve(import.meta.dirname, "..");
 const requiredScopesTimeoutMilliseconds = 60_000;
 const syncedFileNames = [
   "flow.js",
+  "flow.json",
   "trigger.json",
   "permissions.json",
   "connections.json",
@@ -119,9 +121,10 @@ function formatJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-function buildFiles(version: FlowVersion): SyncedFiles {
+function buildFiles(flowName: string, version: FlowVersion): SyncedFiles {
   return {
     "flow.js": version.code,
+    "flow.json": formatJson({ name: flowName }),
     "trigger.json": formatJson(version.trigger),
     "permissions.json": formatJson([...version.required_scopes].sort()),
     "connections.json": formatJson(findConnectionNames(version.code)),
@@ -145,7 +148,7 @@ async function readPublishedFlows(
         name: flow.name,
         folder,
         version: version.version,
-        files: buildFiles(version),
+        files: buildFiles(flow.name, version),
       });
     } catch (error) {
       reportProblem(reports, {
@@ -253,7 +256,7 @@ function describePullRequest(
       `This pull request brings the published sandbox version of the flow "${flow.name}" into \`flows/${flow.folder}\`.`,
       "",
       `- Sandbox version: ${flow.version}`,
-      "- The sync writes `flow.js`, `trigger.json`, `permissions.json` and `connections.json`. To change them, change the flow in the sandbox and publish it again.",
+      "- The sync writes `flow.js`, `flow.json`, `trigger.json`, `permissions.json` and `connections.json`. To change them, change the flow in the sandbox and publish it again.",
       "- The tests in `flow.test.ts` are owned by engineers. The sync never changes that file.",
       "- The Change facts comment on this pull request lists what changed.",
     ].join("\n"),

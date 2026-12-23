@@ -34,6 +34,8 @@ type NameList = { names: string[] } | { problem: string };
 interface FlowFacts {
   name: string;
   status: FlowStatus;
+  zendeskNameBefore: string | undefined;
+  zendeskNameAfter: string | undefined;
   codeChange: { added: number; removed: number } | undefined;
   triggerBefore: string | undefined;
   triggerAfter: string | undefined;
@@ -115,6 +117,19 @@ function namesOf(list: NameList): string[] {
 
 function difference(left: string[], right: string[]): string[] {
   return left.filter((item) => !right.includes(item));
+}
+
+// The Zendesk flow name from `flow.json`, or undefined when the file is missing or has no name.
+function parseFlowName(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== "object" || value === null) return undefined;
+    const flowName = (value as { name?: unknown }).name;
+    return typeof flowName === "string" ? flowName : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function compactJson(text: string | undefined): string | undefined {
@@ -226,6 +241,8 @@ function collectFlowFacts(
   return {
     name,
     status,
+    zendeskNameBefore: parseFlowName(readBefore("flow.json")),
+    zendeskNameAfter: parseFlowName(readAfter("flow.json")),
     codeChange: countCodeLines(mergeBase, flowPath),
     triggerBefore: compactJson(readBefore("trigger.json")),
     triggerAfter: compactJson(readAfter("trigger.json")),
@@ -333,6 +350,16 @@ function describeNameChange(
   return `Added: ${formatList(added)}. Removed: ${formatList(removed)}.`;
 }
 
+function describeName(facts: FlowFacts): string {
+  const before = facts.zendeskNameBefore;
+  const after = facts.zendeskNameAfter;
+  if (after === undefined) return "flow.json is missing or has no name.";
+  if (facts.status === "new flow" || before === undefined) {
+    return `New name: ${codeSpan(after)}`;
+  }
+  return `Changed from ${codeSpan(before)} to ${codeSpan(after)}`;
+}
+
 function describeTrigger(facts: FlowFacts): string {
   const before = facts.triggerBefore;
   const after = facts.triggerAfter;
@@ -380,7 +407,9 @@ function describeConnectionsMatch(facts: FlowFacts): string {
 }
 
 function renderFlow(facts: FlowFacts): string[] {
-  const lines = [`### ${facts.name} (${facts.status})`, ""];
+  const zendeskName = facts.zendeskNameAfter ?? facts.zendeskNameBefore;
+  const title = zendeskName === undefined ? "" : `: "${zendeskName}"`;
+  const lines = [`### ${facts.name}${title} (${facts.status})`, ""];
   if (facts.status === "deleted") {
     lines.push(
       "The flow folder is removed. After the merge the deploy deletes the flow from production.",
@@ -415,6 +444,9 @@ function renderFlow(facts: FlowFacts): string[] {
     ...table(
       ["Fact", "Result"],
       [
+        ...(facts.zendeskNameBefore === facts.zendeskNameAfter
+          ? []
+          : [["Name", describeName(facts)] as [string, string]]),
         ["Code (`flow.js`)", describeCode(facts)],
         ["Trigger", describeTrigger(facts)],
         [
