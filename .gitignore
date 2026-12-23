@@ -18,3 +18,6 @@ coverage/
 .DS_Store
 .idea/
 .vscode/
+
+# Local notes with account details for review (never committed)
+*.local.md
