@@ -1,5 +1,0 @@
-{
-  "type": "zendesk-trigger",
-  "condition": "contains(subject || '', 'Order') || contains(subject || '', 'order') || contains(subject || '', 'ORDER')",
-  "eventType": "ticket-created"
-}

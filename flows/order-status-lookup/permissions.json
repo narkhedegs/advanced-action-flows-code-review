@@ -1,5 +1,0 @@
-[
-  "account_settings:read",
-  "tickets:read",
-  "tickets:write"
-]
