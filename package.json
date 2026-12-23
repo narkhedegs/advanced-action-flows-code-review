@@ -17,7 +17,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "setup:github-secrets": "node --env-file=.env pipeline/setup-github-secrets.ts"
+    "setup:github-secrets": "node --env-file=.env pipeline/setup-github-secrets.ts",
+    "demo": "node --env-file=.env demo/run-scenario.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
