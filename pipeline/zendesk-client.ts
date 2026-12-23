@@ -83,6 +83,12 @@ export interface ZendeskClient {
     flowId: string,
     options?: WaitOptions & { version?: number },
   ): Promise<FlowVersion>;
+  // Like `getPublishedVersion`, but waits until `required_scopes` has settled. Versions saved in the
+  // flow builder keep `required_scopes_status` at null, so null counts as settled.
+  waitForPublishedVersion(
+    flowId: string,
+    options?: WaitOptions,
+  ): Promise<FlowVersion | undefined>;
   publish(flowId: string): Promise<PublishResult>;
   deleteFlow(flowId: string): Promise<void>;
   listConnectionNames(): Promise<string[]>;
@@ -299,6 +305,24 @@ export function createZendeskClient(
     );
   }
 
+  function waitForPublishedVersion(
+    flowId: string,
+    waitOptions: WaitOptions = {},
+  ): Promise<FlowVersion | undefined> {
+    return pollUntil(
+      () => getPublishedVersion(flowId),
+      (published) =>
+        published === undefined ||
+        published.required_scopes_status === "ready" ||
+        published.required_scopes_status === null,
+      {
+        description: "the required scopes of the published version to be ready",
+        intervalMilliseconds: 2000,
+        timeoutMilliseconds: waitOptions.timeoutMilliseconds ?? 60_000,
+      },
+    );
+  }
+
   async function publish(flowId: string): Promise<PublishResult> {
     const { body } = await request(
       "POST",
@@ -373,6 +397,7 @@ export function createZendeskClient(
     getLatestVersion,
     getPublishedVersion,
     waitForRequiredScopes,
+    waitForPublishedVersion,
     publish,
     deleteFlow,
     listConnectionNames,
