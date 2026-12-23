@@ -66,17 +66,33 @@ async function saveAndPublish(
   return version;
 }
 
-async function printPullRequestLink(): Promise<void> {
+async function findPullRequestUrl(): Promise<string | undefined> {
   const [pullRequest] = await gitHubJson<{ url: string }[]>([
     ...["pr", "list", "--head", syncBranch, "--state", "open"],
     ...["--json", "url"],
   ]);
-  if (pullRequest === undefined) {
+  return pullRequest?.url;
+}
+
+async function printPullRequestLink(): Promise<void> {
+  const url = await findPullRequestUrl();
+  if (url === undefined) {
     throw new Error(
       `There is no open pull request for the branch ${syncBranch}`,
     );
   }
-  console.log(`Pull request: ${pullRequest.url}`);
+  console.log(`Pull request: ${url}`);
+}
+
+// Starts the Sync workflow for a flow the presenter built or changed in the sandbox by hand.
+async function sync(): Promise<void> {
+  requireSuccess("Sync", await runWorkflow("sync.yml", "Sync"));
+  const url = await findPullRequestUrl();
+  console.log(
+    url === undefined
+      ? `No pull request was opened: check that the flow is named ${sandboxFlowName} and is published in the sandbox.`
+      : `Pull request: ${url}`,
+  );
 }
 
 // Plays the builder: publishes a version in the sandbox, then starts the Sync workflow and waits for
@@ -183,6 +199,12 @@ const steps: Step[] = [
     "01-new-flow",
     "Tests present is red: tests missing.",
   ),
+  {
+    name: "sync",
+    description:
+      "Start the Sync workflow and print the pull request link (use it after building or changing the flow in the sandbox yourself)",
+    run: sync,
+  },
   testsStep(
     "add-tests",
     "Engineer: push the behaviour tests to the Order status lookup pull request (scenario 1)",
