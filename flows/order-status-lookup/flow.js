@@ -17,11 +17,17 @@ function step1_detectOrderNumberInSubject(subject) {
 }
 
 async function step2_addInternalNoteAndOrderLookupTag(ticket, orderNumber) {
+  const currentTicket = await tickets.get(ticket.id);
+  const existingTags = currentTicket.tags || [];
+  const updatedTags = existingTags.includes('order_lookup')
+    ? existingTags
+    : [...existingTags, 'order_lookup'];
+
   await tickets.update(ticket.id, {
     comment: {
       body: `Order number detected in subject: ${orderNumber}`,
       public: false,
     },
-    additional_tags: ['order_lookup'],
+    tags: updatedTags,
   });
 }
