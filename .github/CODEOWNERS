@@ -1,0 +1,17 @@
+# The last matching line wins, so the specific rules come after the catch-all.
+
+# Every change needs a code owner.
+# In your organization: @your-org/code-owners
+*                              @narkhedegs
+
+# API owners review which connections a flow uses.
+# In your organization: @your-org/api-owners
+/flows/*/connections.json      @narkhedegs
+
+# Security reviews which Zendesk permissions a flow needs.
+# In your organization: @your-org/security
+/flows/*/permissions.json      @narkhedegs
+
+# Engineers review the behaviour tests.
+# In your organization: @your-org/engineers
+/flows/*/flow.test.ts          @narkhedegs
