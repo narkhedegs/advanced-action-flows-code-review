@@ -1,0 +1,6 @@
+node_modules
+pnpm-lock.yaml
+flows/**/flow.js
+flows/**/*.json
+demo/scenarios/**/flow.js
+demo/scenarios/**/*.json
