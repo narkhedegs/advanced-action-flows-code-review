@@ -8,6 +8,9 @@
   "engines": {
     "node": ">=26"
   },
+  "imports": {
+    "#test-harness": "./test-harness/zendesk-runtime.ts"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
